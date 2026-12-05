@@ -1,0 +1,101 @@
+diff --git a/app.py b/app.py
+index 502ef63..3d27e55 100644
+--- a/app.py
++++ b/app.py
+@@ -184,12 +184,22 @@ class ConcurrencyLock:
+ 
+ 
+ class AccountPoolManager:
+-    """账号并发冲突管理器：确保同一账号不会同时被两个并发任务操作，多账号则并行执行。"""
+-    def __init__(self, store_instance):
++    """账号并发调度管理器：支持通过 MUSE2API_ACCOUNT_CONCURRENCY 配置单账号最大并发槽位（默认 1）。"""
++    def __init__(self, store_instance, per_account_limit: int | None = None):
+         self.store = store_instance
++        if per_account_limit is None:
++            per_account_limit = max(1, int(os.environ.get("MUSE2API_ACCOUNT_CONCURRENCY", "1")))
++        self.per_account_limit = max(1, per_account_limit)
++        self.active_counts: dict[str, int] = {}
+         self.busy_accounts: set[str] = set()
+         self.cond = threading.Condition()
+ 
++    def _mark_acquired(self, aid: str):
++        cnt = self.active_counts.get(aid, 0) + 1
++        self.active_counts[aid] = cnt
++        if cnt >= self.per_account_limit:
++            self.busy_accounts.add(aid)
++
+     def acquire(self, account_id: str | None = None, preferred_id: str | None = None,
+                 rotate: bool = True, force_rotate: bool = False,
+                 timeout: float | None = 60.0, record_use: bool = True) -> dict:
+@@ -204,11 +214,11 @@ class AccountPoolManager:
+                     acc = self.store.get_account(account_id)
+                     if not acc or not acc.get("enabled", True):
+                         raise MuseAuthError(f"指定账号 {account_id} 不存在或已禁用")
+-                    if account_id not in self.busy_accounts:
+-                        self.busy_accounts.add(account_id)
++                    if self.active_counts.get(account_id, 0) < self.per_account_limit:
++                        self._mark_acquired(account_id)
+                         return acc
+                 else:
+-                    pref = preferred_id if preferred_id not in self.busy_accounts else None
++                    pref = preferred_id if (preferred_id and self.active_counts.get(preferred_id, 0) < self.per_account_limit) else None
+                     acc = self.store.pick_account(
+                         preferred_id=pref,
+                         rotate=rotate,
+@@ -217,7 +227,7 @@ class AccountPoolManager:
+                         record_use=record_use,
+                     )
+                     if acc:
+-                        self.busy_accounts.add(acc["id"])
++                        self._mark_acquired(acc["id"])
+                         return acc
+ 
+                 live = [a for a in self.store.accounts if a.get("enabled", True) and a.get("cookies")]
+@@ -230,7 +240,14 @@ class AccountPoolManager:
+         if not account_id:
+             return
+         with self.cond:
+-            self.busy_accounts.discard(account_id)
++            cnt = self.active_counts.get(account_id, 0) - 1
++            if cnt <= 0:
++                self.active_counts.pop(account_id, None)
++                self.busy_accounts.discard(account_id)
++            else:
++                self.active_counts[account_id] = cnt
++                if cnt < self.per_account_limit:
++                    self.busy_accounts.discard(account_id)
+             self.cond.notify_all()
+ 
+ 
+@@ -269,8 +286,9 @@ def _account_operation(aid: str):
+         account = store.get_account(aid)
+         if not account:
+             raise HTTPException(404, "账号不存在")
+-        if aid in ACCOUNT_POOL.busy_accounts:
++        if ACCOUNT_POOL.active_counts.get(aid, 0) > 0:
+             raise HTTPException(409, "账号正在执行任务或检测，请稍后再试")
++        ACCOUNT_POOL.active_counts[aid] = ACCOUNT_POOL.per_account_limit
+         ACCOUNT_POOL.busy_accounts.add(aid)
+         account = copy.deepcopy(account)
+     try:
+@@ -281,7 +299,10 @@ def _account_operation(aid: str):
+             engine.close_current_page()
+         finally:
+             _clear_account_proxy()
+-            ACCOUNT_POOL.release(aid)
++            with ACCOUNT_POOL.cond:
++                ACCOUNT_POOL.active_counts.pop(aid, None)
++                ACCOUNT_POOL.busy_accounts.discard(aid)
++                ACCOUNT_POOL.cond.notify_all()
+ 
+ 
+ # ------------------------- OpenAI 风格的错误响应 -------------------------
+@@ -2191,7 +2212,7 @@ def patch_account(aid: str, req: AccountPatch, _=Depends(auth)):
+             raise HTTPException(404, "账号不存在")
+         changes = {"label": req.label, "enabled": req.enabled}
+         if "proxy" in req.model_fields_set:
+-            if aid in ACCOUNT_POOL.busy_accounts:
++            if ACCOUNT_POOL.active_counts.get(aid, 0) > 0:
+                 raise HTTPException(409, "账号正在执行任务或检测，请稍后再修改代理")
+             proxy = req.proxy.configuration(existing.get("proxy")) if req.proxy else {}
+             if proxy != (existing.get("proxy") or {}):

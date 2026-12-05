@@ -1,0 +1,23 @@
+# muse2api 部署示例：放在 muse2api 项目根目录（和 Dockerfile 同级），改名为 docker-compose.yml。
+# 和项目自带配置的区别：端口只绑本机、禁止容器内自动升级、开启单账号并发（需要先打补丁）。
+services:
+  muse2api:
+    build:
+      context: .
+    container_name: muse2api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18610:18610"
+    env_file:
+      - .env            # 里面只写一行 MUSE2API_KEY=m2a_xxx
+    environment:
+      - MUSE2API_MANAGED_DEPLOYMENT=1
+      - MUSE2API_PUBLIC_BASE=http://127.0.0.1:18610
+      - MUSE2API_IMAGE_TIMEOUT=240
+      - MUSE2API_VIDEO_TIMEOUT=600
+      - MUSE2API_CHAT_TIMEOUT=300
+      - MUSE2API_CONCURRENCY=6
+      - MUSE2API_ACCOUNT_CONCURRENCY=6
+    volumes:
+      - ./data:/app/data
+    shm_size: "3gb"
