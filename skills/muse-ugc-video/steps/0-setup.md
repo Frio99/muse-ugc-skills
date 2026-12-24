@@ -23,6 +23,10 @@
 **密钥放哪**：所有密钥写在用户电脑上的 `~/.muse-ugc/.env`，文件权限设成 600。脚本会从这里读，也会读同名环境变量。
 
 ```
+MUSE_UGC_IMAGE_PROVIDER=gemini
+MUSE_UGC_VIDEO_PROVIDER=muse2api
+# 选择 evolink 时填写，生图和生视频共用一把 Key
+EVOLINK_API_KEY=
 GEMINI_API_KEY=
 # 可选：用兼容 Gemini 接口格式的其他地址时填，留空就是 Google 官方
 GEMINI_BASE_URL=
@@ -35,11 +39,18 @@ MUSE2API_BASE=
 
 **让用户自己打开文件填密钥，不要让他把密钥发到对话里。** 检查时只确认这一行有没有填，不要打印内容。
 
+**可选 provider：EvoLink（生图和/或生视频）**
+
+1. 用户在 [EvoLink](https://evolink.ai/dashboard/keys) 创建 API Key，填入 `EVOLINK_API_KEY`，不要发到对话里。生图、生视频分别将对应的 `MUSE_UGC_IMAGE_PROVIDER` / `MUSE_UGC_VIDEO_PROVIDER` 改成 `evolink`，不选的保持原值。
+2. 生图仍用 Nano Banana Pro（`gemini-3-pro-image-preview`），生视频用 Muse Video 2（文生视频或图生视频）。视频无需 Docker 或 Muse 网页 Cookie。脚本命令、文件结构不变。
+3. 参考图会经 EvoLink 文件上传接口取得临时 URL，再提交异步任务；上传前确认用户有权使用并同意上传。图片按张、视频按秒计费，在用户确认预算前只检查本地配置，不提交生成请求。
+4. 使用现有脚本生成前，向用户确认预计费用。视频支持 4–30 秒整数，固定竖版 9:16、720p；记录任务号，失败或超时先查任务状态，不盲目重提。 API 详情：[图片](https://evolink.ai/docs/en/api-manual/image-series/nanobanana/nanobanana-pro/nanobanana-pro-image-generate)、[视频](https://evolink.ai/docs/en/api-manual/video-series/meta/muse-video-2/muse-video-2-image-to-video)。
+
 **生图：Gemini API**
 
 1. 用户去 Google AI Studio 创建 API Key。Nano Banana Pro 一般要开通付费才能通过 API 调用，按张计费。
 2. 填进 `GEMINI_API_KEY`。
-3. 先告诉用户会花一张图的钱，再跑一张小图测试：
+3. 先告诉用户会花一张图的钱，获确认后再跑一张小图测试：
 
    ```bash
    python3 <skill>/scripts/gen_image.py --prompt "a red apple on a white table, phone photo" --size 1K -o ref/_test.png

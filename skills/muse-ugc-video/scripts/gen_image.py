@@ -1,4 +1,4 @@
-"""用 Gemini API 生图，默认模型 Nano Banana Pro。只用 Python 标准库。
+"""用 Gemini API 或 EvoLink 生图，默认模型 Nano Banana Pro。只用 Python 标准库。
 
 用法（在项目文件夹里运行）：
   python3 gen_image.py --prompt-file ref/master_prompt.txt -n 3 -o ref/master.png
@@ -13,7 +13,9 @@
   --size                     清晰度 1K / 2K / 4K，默认 2K
 
 配置（环境变量或 ~/.muse-ugc/.env）：
-  GEMINI_API_KEY      必填
+  MUSE_UGC_IMAGE_PROVIDER  gemini（默认）或 evolink
+  EVOLINK_API_KEY     选择 evolink 时必填
+  GEMINI_API_KEY      选择 gemini 时必填
   GEMINI_BASE_URL     可选，兼容 Gemini 接口格式的其他地址，默认 Google 官方
   GEMINI_IMAGE_MODEL  可选，默认 gemini-3-pro-image-preview（Nano Banana Pro）
 """
@@ -30,6 +32,7 @@ import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from common import require, setting  # noqa: E402
+import evolink  # noqa: E402
 
 DEFAULT_BASE = "https://generativelanguage.googleapis.com"
 DEFAULT_MODEL = "gemini-3-pro-image-preview"
@@ -79,6 +82,21 @@ def extract_image(result):
     raise RuntimeError(f"没有返回图片。模型说明：{' '.join(texts)[:300]}；原因：{reason}")
 
 
+def generate_evolink(body, out_path):
+    # No automatic resubmission of paid tasks after ambiguous failures.
+    task_id = evolink.submit("images", body)
+    print(out_path.name, "已提交", task_id, flush=True)
+    data, mime = evolink.download(evolink.wait(task_id))
+    if mime not in EXT_BY_MIME or not data:
+        raise RuntimeError(f"EvoLink task {task_id} did not return a supported image")
+    out = out_path.with_suffix(EXT_BY_MIME[mime])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(out.suffix + ".part")
+    tmp.write_bytes(data)
+    tmp.replace(out)
+    return out
+
+
 def generate_one(body, out_path, retries=2):
     for attempt in range(retries + 1):
         try:
@@ -118,13 +136,21 @@ def main():
     for ref in a.ref:
         if not pathlib.Path(ref).exists():
             raise SystemExit(f"参考图不存在：{ref}")
-    body = build_body(prompt, a.ref, a.aspect, a.size)
+    provider = setting("MUSE_UGC_IMAGE_PROVIDER", "gemini").lower()
+    if provider == "evolink":
+        body = evolink.image_body(prompt, a.ref, a.aspect, a.size)
+        generate = generate_evolink
+    elif provider == "gemini":
+        body = build_body(prompt, a.ref, a.aspect, a.size)
+        generate = generate_one
+    else:
+        raise SystemExit("MUSE_UGC_IMAGE_PROVIDER must be gemini or evolink")
 
     out = pathlib.Path(a.output)
     targets = [out] if a.n == 1 else [out.with_name(f"{out.stem}_{i}{out.suffix}") for i in range(1, a.n + 1)]
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(a.n, 4)) as pool:
-        futures = {pool.submit(generate_one, body, t): t for t in targets}
+        futures = {pool.submit(generate, body, t): t for t in targets}
         for f in concurrent.futures.as_completed(futures):
             try:
                 print("已保存", f.result(), flush=True)

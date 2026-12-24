@@ -58,6 +58,16 @@ npx skills add Frio99/muse-ugc-skills -g
 
 **自动做（进阶）**：用到哪样配哪样，准备那一步 Agent 会带你配。
 
+- **可选 EvoLink provider（生图＋生视频）**：只需 [EvoLink API Key](https://evolink.ai/dashboard/keys)，选用 Nano Banana Pro 和 Muse Video 2，不需要部署 Docker 或 muse2api。将下面三行写入 `~/.muse-ugc/.env`，可分别选择生图、生视频的 provider；未设置时继续使用原有方式。
+
+  ```dotenv
+  MUSE_UGC_IMAGE_PROVIDER=evolink
+  MUSE_UGC_VIDEO_PROVIDER=evolink
+  EVOLINK_API_KEY=
+  ```
+
+  参考图会上传到 EvoLink 文件服务，生成按 API 用量计费；先确认素材上传和费用，再生成。详见 [Muse Video 2 API](https://evolink.ai/docs/en/api-manual/video-series/meta/muse-video-2/muse-video-2-image-to-video)。
+
 - **生图**：Google AI Studio 的 Gemini API Key。Nano Banana Pro 是我测下来效果最好的生图模型。想换别的支持参考图编辑的模型，改 `GEMINI_IMAGE_MODEL`；接口地址换成兼容 Gemini 格式的其他服务，改 `GEMINI_BASE_URL`。
 - **生视频**：Docker + [muse2api](https://github.com/czg86389-hub/muse2api)，部署方法和并发补丁在 `muse2api-patch/` 里。
 - **剪辑**：Node.js 22.15 以上 + Hypit。

@@ -60,6 +60,16 @@ Or copy the two folders under `skills/` into your Agent's skills directory. For 
 
 **Automated (advanced)**. Set up only the parts you want. Your Agent walks you through it in the setup step:
 
+- **Optional EvoLink provider (images + video)**: use an [EvoLink API key](https://evolink.ai/dashboard/keys) for Nano Banana Pro and Muse Video 2, without installing Docker or muse2api. Set these values in `~/.muse-ugc/.env`. Each provider can be selected separately; leaving them unset preserves the existing workflow.
+
+  ```dotenv
+  MUSE_UGC_IMAGE_PROVIDER=evolink
+  MUSE_UGC_VIDEO_PROVIDER=evolink
+  EVOLINK_API_KEY=
+  ```
+
+  Local reference images are uploaded to EvoLink's file service. Confirm permission to upload and generation costs before submitting paid jobs. See the [Muse Video 2 API docs](https://evolink.ai/docs/en/api-manual/video-series/meta/muse-video-2/muse-video-2-image-to-video).
+
 - **Images**: a Gemini API key from Google AI Studio. Nano Banana Pro gave me the best results. To use another image model that accepts a reference image, change `GEMINI_IMAGE_MODEL`. To point at another endpoint that speaks the Gemini API format, change `GEMINI_BASE_URL`.
 - **Video**: Docker + [muse2api](https://github.com/czg86389-hub/muse2api). You'll find deployment steps and the concurrency patch in `muse2api-patch/`.
 - **Editing**: Node.js 22.15 or later + Hypit.

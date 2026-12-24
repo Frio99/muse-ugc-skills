@@ -1,4 +1,4 @@
-"""把一批视频任务一起提交给本机 muse2api，生成完自动下载。只用 Python 标准库。
+"""把一批视频任务提交给 muse2api 或 EvoLink，生成完自动下载。只用 Python 标准库。
 
 用法（在项目文件夹里运行）：
   python3 gen_video.py jobs/batch1.json clips/
@@ -13,7 +13,9 @@ jobs 文件格式（路径都相对项目文件夹）：
 同时跑几段由 muse2api 的并发设置决定，这里只管提交和等结果。
 
 配置（环境变量或 ~/.muse-ugc/.env）：
-  MUSE2API_KEY    必填，muse2api 的管理密钥
+  MUSE_UGC_VIDEO_PROVIDER  muse2api（默认）或 evolink
+  EVOLINK_API_KEY 选择 evolink 时必填
+  MUSE2API_KEY    选择 muse2api 时必填，muse2api 的管理密钥
   MUSE2API_BASE   可选，默认 http://127.0.0.1:18610
 """
 import base64
@@ -28,6 +30,7 @@ import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from common import require, setting  # noqa: E402
+import evolink  # noqa: E402
 
 POLL_SECONDS = 15
 MAX_WAIT_SECONDS = 30 * 60
@@ -86,40 +89,61 @@ def main():
     out_dir = pathlib.Path(sys.argv[2])
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    provider = setting("MUSE_UGC_VIDEO_PROVIDER", "muse2api").lower()
+    if provider not in ("muse2api", "evolink"):
+        raise SystemExit("MUSE_UGC_VIDEO_PROVIDER must be muse2api or evolink")
     pending = {}
+    failed = []
     for job in jobs:
         out = out_dir / f"{job['id']}.mp4"
         if out.exists():
             print(job["id"], "已存在，跳过", flush=True)
             continue
-        body = {"prompt": load_prompt(job), "duration": int(job.get("duration", 8)), "aspect_ratio": "9:16"}
-        if job.get("image"):
-            if not pathlib.Path(job["image"]).exists():
-                raise SystemExit(f"{job['id']} 的首帧不存在：{job['image']}")
-            body["image"] = data_url(job["image"])
         try:
-            task = call("POST", "/v1/videos", body)
+            if provider == "evolink":
+                body = evolink.video_body(load_prompt(job), job.get("image"), job.get("duration", 8))
+                tid = evolink.submit("videos", body)
+            else:
+                body = {"prompt": load_prompt(job), "duration": int(job.get("duration", 8)), "aspect_ratio": "9:16"}
+                if job.get("image"):
+                    body["image"] = data_url(job["image"])
+                tid = call("POST", "/v1/videos", body)["id"]
         except urllib.error.HTTPError as e:
             print(job["id"], f"提交失败 HTTP {e.code}：{e.read().decode(errors='replace')[:300]}", flush=True)
+            failed.append(job["id"])
             continue
-        except urllib.error.URLError as e:
-            raise SystemExit(f"连不上 muse2api（{base_url()}）：{e.reason}。确认 Docker 和 muse2api 在运行。")
-        pending[task["id"]] = (job["id"], out, time.time())
-        print(job["id"], "已提交", task["id"], flush=True)
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
+            print(job["id"], "提交失败：", e, flush=True)
+            failed.append(job["id"])
+            continue
+        pending[tid] = (job["id"], out, time.time())
+        print(job["id"], "已提交", tid, flush=True)
 
-    failed = []
     while pending:
         time.sleep(POLL_SECONDS)
         for tid, (jid, out, started) in list(pending.items()):
+            if time.time() - started > MAX_WAIT_SECONDS:
+                print(jid, "等了 30 分钟还没好，先不等了，任务号", tid, flush=True)
+                failed.append(jid)
+                del pending[tid]
+                continue
             try:
-                task = call("GET", f"/v1/videos/{tid}")
+                task = evolink.task_detail(tid) if provider == "evolink" else call("GET", f"/v1/videos/{tid}")
             except Exception as e:  # noqa: BLE001
                 print(jid, "查询出错，稍后重试：", e, flush=True)
                 continue
             status = task.get("status")
             if status in ("completed", "succeeded", "success", "done"):
                 try:
-                    download(task["result"]["url"], out)
+                    if provider == "evolink":
+                        data, mime = evolink.download(evolink.result_url(task))
+                        if mime not in ("video/mp4", "application/octet-stream") or len(data) < 10_000:
+                            raise RuntimeError("EvoLink result is not a valid video download")
+                        tmp = out.with_suffix(out.suffix + ".part")
+                        tmp.write_bytes(data)
+                        tmp.replace(out)
+                    else:
+                        download(task["result"]["url"], out)
                     print(jid, "完成", out, flush=True)
                 except Exception as e:  # noqa: BLE001
                     print(jid, "下载失败：", e, flush=True)
@@ -129,10 +153,7 @@ def main():
                 print(jid, "生成失败：", str(task.get("error") or "")[:300], flush=True)
                 failed.append(jid)
                 del pending[tid]
-            elif time.time() - started > MAX_WAIT_SECONDS:
-                print(jid, "等了 30 分钟还没好，先不等了，任务号", tid, flush=True)
-                failed.append(jid)
-                del pending[tid]
+
     if failed:
         raise SystemExit("没完成的段：" + "、".join(failed))
 
