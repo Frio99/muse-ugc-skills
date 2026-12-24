@@ -18,8 +18,8 @@ description: 一步步带用户用 Muse 做真人感 AI UGC 视频：台词脚�
 
 | | 手动（默认，零配置） | 自动（进阶） |
 |---|---|---|
-| 生图 | 你给提示词，用户在 Gemini 网页版或 App 里用 Nano Banana Pro 生成，把图放进项目文件夹 | 用户自带 Gemini API Key，你调用 `scripts/gen_image.py` |
-| 生视频 | 你给提示词和首帧，用户在 Muse 网页上一段一段生成，把视频放进文件夹 | 用户部署 muse2api，你调用 `scripts/gen_video.py` 多段一起生成 |
+| 生图 | 你给提示词，用户在 Gemini 网页版或 App 里用 Nano Banana Pro 生成，把图放进项目文件夹 | 用户自带 Gemini API Key 或 EvoLink API Key，你调用 `scripts/gen_image.py` |
+| 生视频 | 你给提示词和首帧，用户在 Muse 网页上一段一段生成，把视频放进文件夹 | 用户部署 muse2api 或配置 EvoLink API Key，你调用 `scripts/gen_video.py` 多段一起生成 |
 | 剪辑 | 你出一份剪辑单，用户在 CapCut 等剪辑软件里照着剪 | 交给 Hypit 官方 Skill 自动剪 |
 
 不管哪种做法，审片都由你来做：用户把东西放进文件夹，你用 `scripts/review_sheet.py` 抽帧对比，或者直接看图。
@@ -29,7 +29,7 @@ description: 一步步带用户用 Muse 做真人感 AI UGC 视频：台词脚�
 1. **一次只做一步。** 进入某一步时，只读 `steps/` 里对应的文件，照着做。
 2. **每步开头说清楚。** 用一两句话告诉用户：这一步做什么、需要他给什么、用手动还是自动做。
 3. **每步结尾等确认。** 把产出拿给用户看，等他说可以再进下一步。他提意见就改。
-4. **花钱前先说。** 自动生图按张计费，每次批量生成前告诉用户要出几张。
+4. **花钱前先说。** 自动生图按张计费；EvoLink 视频按秒计费。每次批量生成前说明数量、秒数和预计费用，等用户确认。上传参考图前确认授权。
 5. **进度写进文件。** 每完成一步更新 `progress.md`。用户隔几天回来，先读它，告诉他上次做到哪了。
 6. **用户说跳过就跳过。** 这一步的自查照做，结果告诉他，只是不停下来等。
 
@@ -102,7 +102,7 @@ description: 一步步带用户用 Muse 做真人感 AI UGC 视频：台词脚�
 都只用 Python 标准库，运行时工作目录在用户的项目文件夹里：
 
 - `scripts/gen_image.py`：调用 Nano Banana Pro 生图，可以传参考图。
-- `scripts/gen_video.py`：把 `jobs/` 里的任务一起提交给 muse2api，生成完自动下载到 `clips/`。
+- `scripts/gen_video.py`：把 `jobs/` 里的任务一起提交给所选 provider（muse2api 或 EvoLink），生成完自动下载到 `clips/`。
 - `scripts/review_sheet.py`：给每段视频抽帧，和母图、产品图拼成一张对比图，存到 `review/`。手动做法也用它。
 
 密钥放在用户电脑的 `~/.muse-ugc/.env`，格式见第 0 步。
